@@ -4,6 +4,7 @@ const SHELL = ["/offline.html","/manifest.webmanifest","/pwa/icon-192.png","/pwa
 const OFFLINE = '/offline.html';
 const SKIP = ["/cdn-cgi/"];
 const RUNTIME = ['style', 'script', 'font', 'manifest'];
+const PACK = /^\/play\/data\.[0-9a-f]{8}\.json$/;
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -37,6 +38,15 @@ self.addEventListener('fetch', (e) => {
       if (cacheable(res)) { const copy = res.clone(); e.waitUntil(put(req, copy)); }
       return res;
     }).catch(() => caches.match(req, { ignoreSearch: true }).then((m) => m || caches.match(OFFLINE)).then(clean)));
+    return;
+  }
+  // The play app awaits its content pack before it renders. The pack is content-hashed, so it is
+  // kept by its exact URL: an offline reload opens the same version the cached page references.
+  if (PACK.test(url.pathname)) {
+    e.respondWith(caches.match(req).then((m) => m || fetch(req).then((res) => {
+      if (cacheable(res)) { const copy = res.clone(); e.waitUntil(put(req, copy)); }
+      return res;
+    })));
     return;
   }
   if (RUNTIME.includes(req.destination) || SHELL.includes(url.pathname)) {
