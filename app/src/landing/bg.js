@@ -149,20 +149,33 @@ function draw(tg, ease) {
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
+// pause while the How crumple (its own WebGL2) or the Worlds (own backgrounds) fill the screen
+const covered = () => { const w = pinned('.worlds-pin'); return w ? 'worlds' : pinned('.how-pin') && document.querySelector('.how').getBoundingClientRect().top < -innerHeight * .2 ? 'how' : ''; };
+// While covered the loop is stopped (no frames, no layout reads); a scroll or resize checks once per frame and resumes.
+let wakeQ = 0;
+const wake = () => { if (paused && !wakeQ) wakeQ = requestAnimationFrame(() => { wakeQ = 0; if (!paused) return; const c = covered(); cv.classList.toggle('dim', c === 'worlds'); if (!c) { paused = false; start(); } }); };
+// The blend target only changes with scroll or size, so it is reused while the page is still (refreshed at least every second).
+let tgCache = null, tgY = -1, tgW = 0, tgH = 0, tgAt = 0;
+function targetNow(ts) {
+  if (!tgCache || scrollY !== tgY || innerWidth !== tgW || innerHeight !== tgH || ts - tgAt > 1000) {
+    tgCache = target(); tgY = scrollY; tgW = innerWidth; tgH = innerHeight; tgAt = ts;
+  }
+  return tgCache;
+}
+
 function frame(ts) {
   raf = requestAnimationFrame(frame);
   if (ts - lastTs < 32) return; // ~30fps
   const dt = Math.min(.1, (ts - (lastTs || ts)) / 1000); lastTs = ts;
-  // pause while the How crumple (its own WebGL2) or the Worlds (own backgrounds) fill the screen
-  const p = pinned('.how-pin') && document.querySelector('.how').getBoundingClientRect().top < -innerHeight * .2 || pinned('.worlds-pin');
-  if (p) { cv.classList.toggle('dim', pinned('.worlds-pin')); return; }
+  const c = covered();
+  if (c) { cv.classList.toggle('dim', c === 'worlds'); paused = true; stop(); return; }
   cv.classList.remove('dim');
   const y = scrollY, v = Math.abs(y - lastY) / Math.max(dt, .016); lastY = y;
   boost = Math.max(boost * Math.exp(-dt / .8), Math.min(.5, v / 4000)); // up to 1.5x, decays ~800ms
   simT += dt * 0.06 * (1 + boost); // field units: features drift ~2-5 px/s
-  draw(target(), 1 - Math.exp(-dt / .6));
+  draw(targetNow(ts), 1 - Math.exp(-dt / .6));
 }
-const start = () => { if (!raf && !document.hidden) { lastTs = 0; raf = requestAnimationFrame(frame); } };
+const start = () => { if (!raf && !paused && !document.hidden) { lastTs = 0; raf = requestAnimationFrame(frame); } };
 const stop = () => { cancelAnimationFrame(raf); raf = 0; };
 
 function still() { draw(target(), 1); }
@@ -178,7 +191,8 @@ const init = () => {
   }
   draw(target(), 1); cv.classList.add('on');
   document.addEventListener('visibilitychange', () => (document.hidden ? stop() : start()));
-  addEventListener('resize', () => { measure(); resize(); });
+  addEventListener('resize', () => { measure(); resize(); tgCache = null; wake(); });
+  addEventListener('scroll', wake, { passive: true });
   start();
 };
 cv.addEventListener('webglcontextlost', e => { e.preventDefault(); stop(); cv.remove(); document.documentElement.classList.remove('bg-gl'); aurora(); });
